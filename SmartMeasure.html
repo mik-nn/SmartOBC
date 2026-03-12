@@ -1,0 +1,1403 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SmartMeasure Evaluator</title>
+
+    <!-- React & ReactDOM -->
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+
+    <!-- Babel for in-browser JSX compilation -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'media', // Uses system dark mode
+            theme: {
+                extend: {
+                    animation: {
+                        'spin-slow': 'spin 2s linear infinite',
+                    }
+                }
+            }
+        }
+    </script>
+</head>
+
+<body
+    class="bg-gray-50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 min-h-screen antialiased selection:bg-indigo-200 dark:selection:bg-indigo-900">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useRef, useEffect } = React;
+
+        // --- ICONS (Inline SVGs to replace lucide-react) ---
+        const UploadCloud = ({ className }) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242" /><path d="M12 12v9" /><path d="m16 16-4-4-4 4" /></svg>
+        );
+        const FileText = ({ className }) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" /><path d="M14 2v4a2 2 0 0 0 2 2h4" /><path d="M10 9H8" /><path d="M16 13H8" /><path d="M16 17H8" /></svg>
+        );
+        const CheckCircle = ({ className }) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" /><polyline points="22 4 12 14.01 9 11.01" /></svg>
+        );
+        const AlertTriangle = ({ className }) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z" /><line x1="12" y1="9" x2="12" y2="13" /><line x1="12" y1="17" x2="12.01" y2="17" /></svg>
+        );
+        const Download = ({ className }) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg>
+        );
+        const Loader2 = ({ className }) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M21 12a9 9 0 1 1-6.219-8.56" /></svg>
+        );
+        const TrendingUp = ({ className }) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><polyline points="23 6 13.5 15.5 8.5 10.5 1 18" /><polyline points="17 6 23 6 23 12" /></svg>
+        );
+
+        // --- MATH & UTILITY FUNCTIONS ---
+        const Matrix = {
+            transpose: (A) => A[0].map((_, c) => A.map(r => r[c])),
+            multiply: (A, B) => A.map(row => B[0].map((_, j) => row.reduce((sum, val, k) => sum + val * B[k][j], 0))),
+            multiplyVec: (A, v) => A.map(row => row.reduce((sum, val, k) => sum + val * v[k], 0)),
+            add: (A, B) => A.map((row, i) => row.map((val, j) => val + B[i][j])),
+            identity: (n) => Array.from({ length: n }, (_, i) => Array.from({ length: n }, (__, j) => (i === j ? 1 : 0))),
+            scale: (A, s) => A.map(row => row.map(val => val * s)),
+        };
+
+        function solveLinearSystem(A, b) {
+            const n = A.length;
+            const M = A.map((row, i) => [...row, b[i]]);
+
+            for (let i = 0; i < n; i++) {
+                let maxRow = i;
+                for (let k = i + 1; k < n; k++) {
+                    if (Math.abs(M[k][i]) > Math.abs(M[maxRow][i])) maxRow = k;
+                }
+                [M[i], M[maxRow]] = [M[maxRow], M[i]];
+
+                for (let k = i + 1; k < n; k++) {
+                    const c = -M[k][i] / M[i][i];
+                    for (let j = i; j <= n; j++) {
+                        M[k][j] = i === j ? 0 : M[k][j] + c * M[i][j];
+                    }
+                }
+            }
+
+            const x = new Array(n).fill(0);
+            for (let i = n - 1; i >= 0; i--) {
+                x[i] = M[i][n] / M[i][i];
+                for (let k = i - 1; k >= 0; k--) {
+                    M[k][n] -= M[k][i] * x[i];
+                }
+            }
+            return x;
+        }
+
+        function interp1(x, y, xi) {
+            return xi.map(xval => {
+                if (xval <= x[0]) return y[0];
+                if (xval >= x[x.length - 1]) return y[x.length - 1];
+                let i = 0;
+                while (i < x.length - 2 && x[i + 1] <= xval) i++;
+                const denom = x[i + 1] - x[i];
+                const t = denom === 0 ? 0 : (xval - x[i]) / denom;
+                return y[i] + t * (y[i + 1] - y[i]);
+            });
+        }
+
+        function savgolFilter(data, windowLen, polyOrder) {
+            let coeffs;
+            if (windowLen === 11 && polyOrder === 3) {
+                coeffs = [-36, 9, 44, 69, 84, 89, 84, 69, 44, 9, -36].map(v => v / 429);
+            } else if (windowLen === 9 && polyOrder === 3) {
+                coeffs = [-21, 14, 39, 54, 59, 54, 39, 14, -21].map(v => v / 231);
+            } else {
+                return [...data];
+            }
+
+            const half = Math.floor(coeffs.length / 2);
+            const result = new Array(data.length);
+            for (let i = 0; i < data.length; i++) {
+                let sum = 0;
+                for (let j = 0; j < coeffs.length; j++) {
+                    let idx = i + j - half;
+                    if (idx < 0) idx = -idx;
+                    if (idx >= data.length) idx = 2 * data.length - 2 - idx;
+                    sum += data[idx] * coeffs[j];
+                }
+                result[i] = sum;
+            }
+            return result;
+        }
+
+        function interpSmooth(wlSrc, spectra, wlTgt) {
+            return spectra.map(s => {
+                const si = interp1(wlSrc, s, wlTgt);
+                return savgolFilter(si, 11, 3);
+            });
+        }
+
+        // --- COLORIMETRIC DATA (380-730nm at 10nm) ---
+        const WL_TARGET = Array.from({ length: 36 }, (_, i) => 380 + i * 10);
+        const D50 = [14.49, 21.08, 31.33, 41.51, 51.27, 56.63, 73.18, 87.21, 91.33, 93.30, 97.47, 95.34, 98.49, 100.81, 101.48, 104.22, 103.55, 103.68, 100.00, 97.38, 98.63, 94.67, 93.99, 93.18, 90.95, 87.05, 85.99, 81.33, 81.65, 80.52, 76.99, 70.83, 72.82, 73.43, 62.63, 66.82];
+        const X_BAR = [0.0014, 0.0042, 0.0143, 0.0435, 0.1344, 0.2839, 0.3483, 0.3362, 0.2908, 0.1954, 0.0956, 0.0320, 0.0049, 0.0093, 0.0633, 0.1655, 0.2904, 0.4334, 0.5945, 0.7621, 0.9163, 1.0263, 1.0622, 1.0026, 0.8544, 0.6424, 0.4479, 0.2835, 0.1649, 0.0874, 0.0468, 0.0227, 0.0114, 0.0058, 0.0029, 0.0014];
+        const Y_BAR = [0.0000, 0.0001, 0.0004, 0.0012, 0.0040, 0.0116, 0.0230, 0.0380, 0.0600, 0.0910, 0.1390, 0.2080, 0.3230, 0.5030, 0.7100, 0.8620, 0.9540, 0.9950, 0.9950, 0.9520, 0.8700, 0.7570, 0.6310, 0.5030, 0.3810, 0.2650, 0.1750, 0.1070, 0.0610, 0.0320, 0.0170, 0.0082, 0.0041, 0.0021, 0.0010, 0.0005];
+        const Z_BAR = [0.0065, 0.0201, 0.0679, 0.2074, 0.6456, 1.3856, 1.7471, 1.7721, 1.6692, 1.2876, 0.8130, 0.4652, 0.2720, 0.1582, 0.0782, 0.0422, 0.0203, 0.0087, 0.0039, 0.0021, 0.0017, 0.0011, 0.0008, 0.0003, 0.0002, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000];
+
+        // --- CORE OBC LOGIC ---
+        function parseWavelength(fieldName) {
+            const m = fieldName.match(/(\d{3,4})/);
+            if (!m) return null;
+            const wl = parseInt(m[1], 10);
+            return (wl >= 300 && wl <= 1000) ? wl : null;
+        }
+
+        function readCGATS(text) {
+            const lines = text.split(/\r?\n/);
+            const fmtIdx = lines.findIndex(l => l.trim() === "BEGIN_DATA_FORMAT") + 1;
+            const fields = lines[fmtIdx].trim().split(/\s+/);
+
+            const dataStartIndex = lines.findIndex(l => l.trim() === "BEGIN_DATA") + 1;
+            const dataEndIndex = lines.findIndex(l => l.trim() === "END_DATA");
+
+            const rows = lines.slice(dataStartIndex, dataEndIndex).map(l => l.trim().split(/\s+/));
+
+            const wl = [];
+            const specIdx = [];
+            fields.forEach((f, i) => {
+                const wlVal = parseWavelength(f);
+                if (wlVal !== null) {
+                    wl.push(wlVal);
+                    specIdx.push(i);
+                }
+            });
+
+            const findField = (nameBase) => fields.findIndex(f => {
+                const clean = f.replace(/["']/g, '').toUpperCase();
+                return clean === `CMYK_${nameBase}` || clean === nameBase;
+            });
+
+            const cIdx = findField("C");
+            const mIdx = findField("M");
+            const yIdx = findField("Y");
+            const kIdx = findField("K");
+            const nameIdx = fields.indexOf("SAMPLE_NAME");
+
+            const spectra = rows.map(r => specIdx.map(idx => parseFloat(r[idx])));
+            const cmyk = rows.map(r => [parseFloat(r[cIdx]), parseFloat(r[mIdx]), parseFloat(r[yIdx]), parseFloat(r[kIdx])]);
+            const names = rows.map(r => r[nameIdx] || "");
+
+            return { wl, specIdx, spectra, cmyk, names, lines, dataStartIndex, dataEndIndex, fmtIdx, fields };
+        }
+
+        const PRIMARY_PATTERNS = {
+            "paper": [0, 0, 0, 0], "C": [100, 0, 0, 0], "M": [0, 100, 0, 0], "Y": [0, 0, 100, 0], "K": [0, 0, 0, 100],
+            "CM": [100, 100, 0, 0], "CY": [100, 0, 100, 0], "MY": [0, 100, 100, 0], "CMY": [100, 100, 100, 0],
+            "CK": [100, 0, 0, 100], "MK": [0, 100, 0, 100], "YK": [0, 0, 100, 100],
+            "CMK": [100, 100, 0, 100], "CYK": [100, 0, 100, 100], "MYK": [0, 100, 100, 100], "CMYK": [100, 100, 100, 100]
+        };
+
+        function extractPrimariesExact(cmyk, spectra) {
+            const prim = {};
+            console.log("extracting primaries from cmyk array of length", cmyk.length);
+            cmyk.forEach((val, i) => {
+                for (const [name, pattern] of Object.entries(PRIMARY_PATTERNS)) {
+                    if (Math.abs(val[0] - pattern[0]) < 1.0 && 
+                        Math.abs(val[1] - pattern[1]) < 1.0 && 
+                        Math.abs(val[2] - pattern[2]) < 1.0 && 
+                        Math.abs(val[3] - pattern[3]) < 1.0) {
+                        if (!prim[name]) {
+                            prim[name] = spectra[i];
+                            console.log(`Found primary ${name} at index ${i} with val`, val);
+                        }
+                    }
+                }
+            });
+            console.log("Final extracted prim keys:", Object.keys(prim));
+            return prim;
+        }
+
+        function fitYuleNeugebauerPatch(specPatch, SPrim, n = 3.0, reg = 1e-6) {
+            const yPatch = specPatch.map(v => Math.pow(Math.max(v, 1e-9), 1 / n));
+            const yPrim = SPrim.map(row => row.map(v => Math.pow(Math.max(v, 1e-9), 1 / n)));
+
+            const Y = Matrix.transpose(yPrim);
+            const YT = Matrix.transpose(Y);
+
+            const YTY = Matrix.multiply(YT, Y);
+            const YTY_reg = Matrix.add(YTY, Matrix.scale(Matrix.identity(YTY.length), reg));
+            const YTyPatch = Matrix.multiplyVec(YT, yPatch);
+
+            const A_raw = solveLinearSystem(YTY_reg, YTyPatch);
+            let A = A_raw.map(v => Math.max(v, 0));
+            const sumA = A.reduce((a, b) => a + b, 0);
+            if (sumA > 0) A = A.map(v => v / sumA);
+
+            return A;
+        }
+
+        // --- SPECTRAL TVI EXTRACTION ---
+        // AICODE-NOTE: mirrors tvi.py spectral projection in R^(1/n) domain.
+
+        const CHANNEL_ORDER = ['C', 'M', 'Y', 'K'];
+
+        function extractChannelRamps(cmyk) {
+            const ramps = {};
+            cmyk.forEach((val, i) => {
+                const nonZero = val.map((v, j) => [j, v]).filter(([, v]) => v > 0.001);
+                if (nonZero.length === 0) {
+                    if (!ramps.paper) ramps.paper = [];
+                    ramps.paper.push(i);
+                } else if (nonZero.length === 1) {
+                    const ch = CHANNEL_ORDER[nonZero[0][0]];
+                    if (!ramps[ch]) ramps[ch] = [];
+                    ramps[ch].push(i);
+                }
+            });
+            // Sort each ramp by ascending tone
+            CHANNEL_ORDER.forEach(ch => {
+                if (ramps[ch]) {
+                    const col = CHANNEL_ORDER.indexOf(ch);
+                    ramps[ch].sort((a, b) => cmyk[a][col] - cmyk[b][col]);
+                }
+            });
+            return ramps;
+        }
+
+        // AICODE-NOTE: extractAllEvaluationPatches collects ALL non-primary
+        // patches for forward Neugebauer evaluation, including multi-ink
+        // overprints (CM, CY, MY, CMY gradients) that extractChannelRamps
+        // silently drops. This fixes significant error in near-gray fields.
+        function extractAllEvaluationPatches(cmyk) {
+            const primarySet = new Set();
+            for (const [name, pattern] of Object.entries(PRIMARY_PATTERNS)) {
+                primarySet.add(pattern.join(','));
+            }
+
+            const rampIndices = [];
+            const overprintIndices = [];
+
+            cmyk.forEach((val, i) => {
+                const key = val.join(',');
+                if (primarySet.has(key)) return;
+
+                const nonZero = val.filter(v => v > 0.001);
+                if (nonZero.length <= 1) {
+                    rampIndices.push(i);
+                } else {
+                    overprintIndices.push(i);
+                }
+            });
+
+            return { rampIndices, overprintIndices };
+        }
+
+        function spectralEffectiveTone(specPatch, specPaper, specSolid, n = 3.0) {
+            const yPaper = specPaper.map(v => Math.pow(Math.max(v, 1e-9), 1 / n));
+            const ySolid = specSolid.map(v => Math.pow(Math.max(v, 1e-9), 1 / n));
+            const yPatch = specPatch.map(v => Math.pow(Math.max(v, 1e-9), 1 / n));
+            const d = ySolid.map((v, i) => v - yPaper[i]);
+            const dd = d.reduce((sum, v) => sum + v * v, 0);
+            if (dd < 1e-12) return 0;
+            const num = d.reduce((sum, v, i) => sum + (yPatch[i] - yPaper[i]) * v, 0);
+            return num / dd;
+        }
+
+        function extractTVI(spectra, cmyk, nFactors = [3.0, 3.0, 3.0, 3.0]) {
+            const ramps = extractChannelRamps(cmyk);
+            const paperIndices = ramps.paper || [];
+            if (paperIndices.length === 0) return null;
+            const specPaper = spectra[paperIndices[0]];
+            const tviChannels = {};
+
+            CHANNEL_ORDER.forEach((ch, idx) => {
+                if (!ramps[ch] || ramps[ch].length === 0) return;
+                const col = CHANNEL_ORDER.indexOf(ch);
+                const n = nFactors[idx];
+                const solidIdx = ramps[ch].reduce((best, idx) =>
+                    cmyk[idx][col] > cmyk[best][col] ? idx : best, ramps[ch][0]);
+                const specSolid = spectra[solidIdx];
+
+                const nominal = [0];
+                const effective = [0];
+                ramps[ch].forEach(idx => {
+                    const tNom = cmyk[idx][col];
+                    const tEff = spectralEffectiveTone(spectra[idx], specPaper, specSolid, n) * 100;
+                    nominal.push(tNom);
+                    effective.push(tEff);
+                });
+
+                tviChannels[ch] = { nominal, effective };
+            });
+
+            return { nFactors, channels: tviChannels };
+        }
+
+        // --- FORWARD NEUGEBAUER (Demichel) ---
+        // AICODE-NOTE: mirrors demichel_weights() and forward_neugebauer() in smartobc.py.
+
+        function demichelWeights(c, m, y, k) {
+            const nc = 1 - c, nm = 1 - m, ny = 1 - y, nk = 1 - k;
+            return {
+                paper: nc * nm * ny * nk, C: c * nm * ny * nk, M: nc * m * ny * nk, Y: nc * nm * y * nk, K: nc * nm * ny * k,
+                CM: c * m * ny * nk, CY: c * nm * y * nk, MY: nc * m * y * nk, CMY: c * m * y * nk,
+                CK: c * nm * ny * k, MK: nc * m * ny * k, YK: nc * nm * y * k,
+                CMK: c * m * ny * k, CYK: c * nm * y * k, MYK: nc * m * y * k, CMYK: c * m * y * k,
+            };
+        }
+
+        function forwardNeugebauer(cmykEff, primaryNames, SPrim, nFactors = [3.0, 3.0, 3.0, 3.0]) {
+            const [c, m, y, k] = cmykEff.map(v => v / 100);
+            const weights = demichelWeights(c, m, y, k);
+
+            // To properly do ink-dependent YN, we technically need an 'n' parameter per channel and
+            // calculate the Neugebauer mix using an average 'n' for the specific interaction,
+            // or we evaluate the mixture using an n-weighted average.
+            // Simplified approximation for this iteration: use a weighted blend of the 4 n-factors based on the CMYK amounts.
+            const totalInk = c + m + y + k;
+            let n = 3.0; // Default
+            if (totalInk > 0) {
+                n = (c * nFactors[0] + m * nFactors[1] + y * nFactors[2] + k * nFactors[3]) / totalInk;
+            }
+
+            const yPrim = SPrim.map(row => row.map(v => Math.pow(Math.max(v, 1e-9), 1 / n)));
+            const Nw = SPrim[0].length;
+            const yMix = new Array(Nw).fill(0);
+            primaryNames.forEach((name, i) => {
+                if (weights[name] !== undefined) {
+                    for (let w = 0; w < Nw; w++) yMix[w] += weights[name] * yPrim[i][w];
+                }
+            });
+            return yMix.map(v => Math.pow(Math.max(v, 1e-9), n));
+        }
+
+        function computeStats(values) {
+            const sorted = [...values].sort((a, b) => a - b);
+            const mean = sorted.reduce((a, b) => a + b, 0) / sorted.length;
+            const variance = sorted.reduce((a, b) => a + Math.pow(b - mean, 2), 0) / sorted.length;
+            const stdDev = Math.sqrt(variance);
+
+            // 3-sigma filter
+            const threshold = mean + 3 * stdDev;
+            const filtered = sorted.filter(v => v <= threshold);
+            const filteredMean = filtered.length > 0 ? filtered.reduce((a, b) => a + b, 0) / filtered.length : 0;
+
+            // Histogram (bin size 0.5)
+            const safeValues = values.filter(v => v !== 999);
+            const maxVal = safeValues.length > 0 ? Math.ceil(Math.max(...safeValues)) : 10;
+            const binSize = 0.5;
+            const numBins = Math.max(1, Math.ceil(maxVal / binSize));
+            const histogram = new Array(numBins).fill(0);
+            safeValues.forEach(v => {
+                const bin = Math.min(numBins - 1, Math.floor(v / binSize));
+                histogram[bin]++;
+            });
+
+            return {
+                mean,
+                median: sorted[Math.floor(sorted.length / 2)],
+                p95: sorted[Math.floor(sorted.length * 0.95)],
+                max: sorted[sorted.length - 1],
+                stdDev,
+                filteredCount: filtered.length,
+                filtered: {
+                    mean: filteredMean,
+                    median: filtered.length > 0 ? filtered[Math.floor(filtered.length / 2)] : 0,
+                    p95: filtered.length > 0 ? filtered[Math.floor(filtered.length * 0.95)] : 0,
+                    max: filtered.length > 0 ? filtered[filtered.length - 1] : 0
+                },
+                histogram: { bins: histogram, binSize, maxBin: Math.max(...histogram, 1) }
+            };
+        }
+
+        function spectraToXYZ(S, dw = 10) {
+            let denom = 0;
+            for (let w = 0; w < WL_TARGET.length; w++) {
+                denom += D50[w] * Y_BAR[w] * dw;
+            }
+            const k = 100 / denom;
+
+            return S.map(s => {
+                let X = 0, Y = 0, Z = 0;
+                for (let w = 0; w < WL_TARGET.length; w++) {
+                    X += s[w] * D50[w] * X_BAR[w] * dw;
+                    Y += s[w] * D50[w] * Y_BAR[w] * dw;
+                    Z += s[w] * D50[w] * Z_BAR[w] * dw;
+                }
+                return [X * k, Y * k, Z * k];
+            });
+        }
+
+        function xyzToLab(XYZ) {
+            const Xn = 96.4212, Yn = 100.0, Zn = 82.5188;
+            const f = (t) => {
+                const d = 6 / 29;
+                return t > Math.pow(d, 3) ? Math.pow(t, 1 / 3) : t / (3 * d * d) + 4 / 29;
+            };
+
+            return XYZ.map(([X, Y, Z]) => {
+                const fx = f(X / Xn), fy = f(Y / Yn), fz = f(Z / Zn);
+                return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)];
+            });
+        }
+
+        function calculateDeltaE2000(XYZ1, XYZ2) {
+            const Lab1 = xyzToLab(XYZ1);
+            const Lab2 = xyzToLab(XYZ2);
+
+            return Lab1.map((lab1, i) => {
+                const [L1, a1, b1] = lab1;
+                const [L2, a2, b2] = Lab2[i];
+
+                const avgL = (L1 + L2) / 2;
+                const C1 = Math.sqrt(a1 * a1 + b1 * b1);
+                const C2 = Math.sqrt(a2 * a2 + b2 * b2);
+                const avgC = (C1 + C2) / 2;
+
+                const G = 0.5 * (1 - Math.sqrt(Math.pow(avgC, 7) / (Math.pow(avgC, 7) + Math.pow(25, 7))));
+                const a1p = (1 + G) * a1, a2p = (1 + G) * a2;
+
+                const C1p = Math.sqrt(a1p * a1p + b1 * b1);
+                const C2p = Math.sqrt(a2p * a2p + b2 * b2);
+                const avgCp = (C1p + C2p) / 2;
+
+                let h1p = (Math.atan2(b1, a1p) * 180 / Math.PI) % 360; if (h1p < 0) h1p += 360;
+                let h2p = (Math.atan2(b2, a2p) * 180 / Math.PI) % 360; if (h2p < 0) h2p += 360;
+
+                let deltahp = h2p - h1p;
+                if (Math.abs(h1p - h2p) > 180) {
+                    deltahp += (h2p <= h1p) ? 360 : -360;
+                }
+
+                const deltaHp = 2 * Math.sqrt(C1p * C2p) * Math.sin((deltahp / 2) * Math.PI / 180);
+                const deltaLp = L2 - L1;
+                const deltaCp = C2p - C1p;
+
+                let avgHp = (h1p + h2p) / 2;
+                if (Math.abs(h1p - h2p) > 180) avgHp += (h1p + h2p < 360) ? 180 : -180;
+
+                const T = 1 - 0.17 * Math.cos((avgHp - 30) * Math.PI / 180) +
+                    0.24 * Math.cos((2 * avgHp) * Math.PI / 180) +
+                    0.32 * Math.cos((3 * avgHp + 6) * Math.PI / 180) -
+                    0.20 * Math.cos((4 * avgHp - 63) * Math.PI / 180);
+
+                const SL = 1 + (0.015 * Math.pow(avgL - 50, 2)) / Math.sqrt(20 + Math.pow(avgL - 50, 2));
+                const SC = 1 + 0.045 * avgCp;
+                const SH = 1 + 0.015 * avgCp * T;
+
+                const deltaRo = 30 * Math.exp(-Math.pow((avgHp - 275) / 25, 2));
+                const RC = 2 * Math.sqrt(Math.pow(avgCp, 7) / (Math.pow(avgCp, 7) + Math.pow(25, 7)));
+                const RT = -RC * Math.sin(2 * deltaRo * Math.PI / 180);
+
+                return Math.sqrt(
+                    Math.pow(deltaLp / SL, 2) + Math.pow(deltaCp / SC, 2) + Math.pow(deltaHp / SH, 2) + RT * (deltaCp / SC) * (deltaHp / SH)
+                );
+            });
+        }
+
+        // --- SMARTMEASURE CORE LOGIC ---
+        function restorePatchOrder(cmyk, spectra) {
+            function getLightness(spec) {
+                return spec.reduce((a, b) => a + b, 0);
+            }
+            function fixRamp(conditionFn, amountFn) {
+                const indices = [];
+                cmyk.forEach((val, i) => { if (conditionFn(val)) indices.push(i); });
+                if (indices.length <= 1) return;
+                
+                const targetOrder = [...indices].sort((a, b) => amountFn(cmyk[a]) - amountFn(cmyk[b]));
+                const measuredOrder = [...indices].sort((a, b) => getLightness(spectra[b]) - getLightness(spectra[a]));
+                
+                const newSpectra = [];
+                for (let i = 0; i < targetOrder.length; i++) {
+                    newSpectra[targetOrder[i]] = spectra[measuredOrder[i]];
+                }
+                for (let i = 0; i < targetOrder.length; i++) {
+                    spectra[targetOrder[i]] = newSpectra[targetOrder[i]];
+                }
+            }
+            // Fix C, M, Y, K, and CMY ramps
+            fixRamp(v => v[0] > 0 && v[1]===0 && v[2]===0 && v[3]===0, v => v[0]);
+            fixRamp(v => v[0] === 0 && v[1]>0 && v[2]===0 && v[3]===0, v => v[1]);
+            fixRamp(v => v[0] === 0 && v[1]===0 && v[2]>0 && v[3]===0, v => v[2]);
+            fixRamp(v => v[0] === 0 && v[1]===0 && v[2]===0 && v[3]>0, v => v[3]);
+            fixRamp(v => v[0] > 0 && v[0]===v[1] && v[1]===v[2] && v[3]===0, v => v[0]);
+        }
+
+        function prepareCGATSContext(text) {
+            const data = readCGATS(text);
+            const specM = interpSmooth(data.wl, data.spectra, WL_TARGET);
+            
+            // Restore patch order physically before processing
+            restorePatchOrder(data.cmyk, specM);
+
+            const primM = extractPrimariesExact(data.cmyk, specM);
+
+            if (!primM["paper"]) {
+                throw new Error("Paper patch not found. Make sure CMYK 0 0 0 0 is present.");
+            }
+
+            const getDistance = (c1, c2) => Math.sqrt(Math.pow(c1[0] - c2[0], 2) + Math.pow(c1[1] - c2[1], 2) + Math.pow(c1[2] - c2[2], 2) + Math.pow(c1[3] - c2[3], 2));
+
+            const findClosestPatch = (targetCMYK) => {
+                let bestIdx = -1;
+                let minDist = Infinity;
+                data.cmyk.forEach((cmyk, i) => {
+                    const dist = getDistance(cmyk, targetCMYK);
+                    if (dist < minDist) {
+                        minDist = dist;
+                        bestIdx = i;
+                    }
+                });
+                return { idx: bestIdx, dist: minDist, cmyk: bestIdx >= 0 ? data.cmyk[bestIdx] : null };
+            };
+
+            const synthesized = [];
+            const synthesize = (name, targetCMYK) => {
+                if (primM[name]) return;
+                
+                const specName = new Array(WL_TARGET.length).fill(0);
+                // Demichel Multiplicative Synthesis: R_synth = R_paper * Product( R_ink / R_paper )
+                for (let w = 0; w < WL_TARGET.length; w++) {
+                    let rw = primM["paper"][w];
+                    const rPaper = Math.max(0.001, rw);
+                    
+                    if (targetCMYK[0] > 0 && primM["C"]) rw *= (primM["C"][w] / rPaper);
+                    if (targetCMYK[1] > 0 && primM["M"]) rw *= (primM["M"][w] / rPaper);
+                    if (targetCMYK[2] > 0 && primM["Y"]) rw *= (primM["Y"][w] / rPaper);
+                    if (targetCMYK[3] > 0 && primM["K"]) rw *= (primM["K"][w] / rPaper);
+                    
+                    specName[w] = Math.max(0, Math.min(1.5, rw));
+                }
+                primM[name] = specName;
+                synthesized.push(`${name} (Multiplicative)`);
+            };
+
+            synthesize("CM", [100, 100, 0, 0]);
+            synthesize("CY", [100, 0, 100, 0]);
+            synthesize("MY", [0, 100, 100, 0]);
+            synthesize("CK", [100, 0, 0, 100]);
+            synthesize("MK", [0, 100, 0, 100]);
+            synthesize("YK", [0, 0, 100, 100]);
+            synthesize("CMY", [100, 100, 100, 0]);
+            synthesize("CMK", [100, 100, 0, 100]);
+            synthesize("CYK", [100, 0, 100, 100]);
+            synthesize("MYK", [0, 100, 100, 100]);
+            synthesize("CMYK", [100, 100, 100, 100]);
+
+            const order = ["paper", "C", "M", "Y", "K", "CM", "CY", "MY", "CMY", "CK", "MK", "YK", "CMK", "CYK", "MYK", "CMYK"];
+            const primaryNames = order.filter(n => primM[n.split(' ')[0]] !== undefined); // split to ignore the " (from...)" tag
+            const originalPrimaries = primaryNames.filter(n => !synthesized.some(s => s.startsWith(n + " ")));
+            const SPrim = primaryNames.map(n => primM[n] || primM[n.split(' ')[0]]);
+            const XYZ_meas = spectraToXYZ(specM);
+            return { data, specM, primaryNames, SPrim, XYZ_meas, synthesized, originalPrimaries };
+        }
+
+        function findResidualSpikes(cmykArr, dEArr, names) {
+            const getDist = (c1, c2) => Math.sqrt(Math.pow(c1[0]-c2[0],2) + Math.pow(c1[1]-c2[1],2) + Math.pow(c1[2]-c2[2],2) + Math.pow(c1[3]-c2[3],2));
+            
+            const spikes = [];
+            for (let i = 0; i < cmykArr.length; i++) {
+                const target = cmykArr[i];
+                const targetDE = dEArr[i];
+                
+                // If model models it perfectly anyway, don't flag as spike regardless of neighbors
+                if (isNaN(targetDE) || targetDE < 2.0) continue;
+                
+                const neighbors = [];
+                for (let j = 0; j < cmykArr.length; j++) {
+                    if (i === j || isNaN(dEArr[j])) continue;
+                    const dist = getDist(target, cmykArr[j]);
+                    neighbors.push({ idx: j, dist: dist, dE: dEArr[j] });
+                }
+                
+                neighbors.sort((a, b) => a.dist - b.dist);
+                const nearest = neighbors.slice(0, 5); // K=5
+                
+                if (nearest.length === 0) continue;
+                
+                const neighborAvgDE = nearest.reduce((sum, n) => sum + n.dE, 0) / nearest.length;
+                const spikeMagnitude = targetDE - neighborAvgDE;
+                
+                spikes.push({
+                    id: names[i] || `Patch ${i + 1}`,
+                    index: i,
+                    cmyk: cmykArr[i],
+                    patchDE: targetDE,
+                    neighborAvgDE: neighborAvgDE,
+                    spikeMagnitude: spikeMagnitude
+                });
+            }
+            
+            return spikes.sort((a, b) => b.spikeMagnitude - a.spikeMagnitude);
+        }
+
+        function computeResidualMap(cmykArr, predictedSpectra, measuredSpectra) {
+            return cmykArr.map((cmyk, i) => {
+                const res = measuredSpectra[i].map((m, wIdx) => m - predictedSpectra[i][wIdx]);
+                return { cmyk, residual: res };
+            });
+        }
+
+        function applyResidualCorrection(targetCMYK, baseSpec, residualMap, excludeIndex = -1) {
+            const getDist = (c1, c2) => Math.sqrt(Math.pow(c1[0]-c2[0],2) + Math.pow(c1[1]-c2[1],2) + Math.pow(c1[2]-c2[2],2) + Math.pow(c1[3]-c2[3],2));
+            
+            const neighbors = [];
+            for (let i = 0; i < residualMap.length; i++) {
+                if (i === excludeIndex) continue;
+                const dist = getDist(targetCMYK, residualMap[i].cmyk);
+                neighbors.push({ residual: residualMap[i].residual, dist });
+            }
+            
+            neighbors.sort((a, b) => a.dist - b.dist);
+            const nearest = neighbors.slice(0, 3); // K=3
+            
+            if (nearest.length === 0) return baseSpec;
+
+            let weightSum = 0;
+            const expectedRes = new Array(baseSpec.length).fill(0);
+            
+            for (const n of nearest) {
+                const w = 1.0 / (Math.pow(n.dist, 2) + 1e-6);
+                weightSum += w;
+                for (let wIdx = 0; wIdx < baseSpec.length; wIdx++) {
+                    expectedRes[wIdx] += n.residual[wIdx] * w;
+                }
+            }
+            
+            return baseSpec.map((val, wIdx) => {
+                const corr = expectedRes[wIdx] / weightSum;
+                return Math.max(0, Math.min(1.5, val + corr));
+            });
+        }
+
+        function evaluateCompiledModel(ctx, targetNFactors = [3.0, 3.0, 3.0, 3.0]) {
+            const { data, specM, primaryNames, SPrim, XYZ_meas } = ctx;
+
+            // TVI Extraction
+            const tviModel = extractTVI(specM, data.cmyk, targetNFactors);
+
+            // Forward Predict All
+            const predictedSpectra = data.cmyk.map((cmyk, i) => {
+                let eff = [...cmyk];
+                if (tviModel) {
+                    eff = cmyk.map((v, chIdx) => {
+                        const ch = CHANNEL_ORDER[chIdx];
+                        if (tviModel.channels[ch] && v > 0.001) {
+                            const { nominal, effective } = tviModel.channels[ch];
+                            return interp1(nominal, effective, [v])[0];
+                        }
+                        return v;
+                    });
+                }
+                return forwardNeugebauer(eff, primaryNames, SPrim, targetNFactors);
+            });
+
+            // Evaluation
+            const XYZ_pred = spectraToXYZ(predictedSpectra);
+            const dE = calculateDeltaE2000(XYZ_pred, XYZ_meas);
+
+            // Replace any NaN errors with high numbers so tuning doesn't instantly crash out
+            const safeDE = dE.map(val => isNaN(val) ? 999 : val);
+            const stats = computeStats(safeDE);
+
+            // Find worst patches
+            const patchErrors = safeDE.map((val, i) => ({ id: data.names[i] || `Patch ${i + 1}`, index: i, dE: val, cmyk: data.cmyk[i] }))
+                .sort((a, b) => b.dE - a.dE);
+            const worstPatches = patchErrors.slice(0, 10);
+
+            // Categorize patches into ramps vs overprints
+            const { rampIndices, overprintIndices } = extractAllEvaluationPatches(data.cmyk);
+
+            function computeSubsetStats(indices) {
+                if (indices.length === 0) return null;
+                const subset = indices.map(i => safeDE[i]);
+                return computeStats(subset);
+            }
+
+            const categoryStats = {
+                ramps: computeSubsetStats(rampIndices),
+                overprints: computeSubsetStats(overprintIndices),
+                rampCount: rampIndices.length,
+                overprintCount: overprintIndices.length,
+            };
+
+            const modelSpikesAll = findResidualSpikes(data.cmyk, safeDE, data.names);
+            const modelSpikes = modelSpikesAll.slice(0, 10);
+
+            // --- Hybrid Model (Variant 1: Residual Correction) ---
+            const residualMap = computeResidualMap(data.cmyk, predictedSpectra, specM);
+            
+            // LOOCV (Leave-One-Out Cross-Validation) for honest accuracy reporting
+            const hybridSpectra = data.cmyk.map((cmyk, i) => {
+                return applyResidualCorrection(cmyk, predictedSpectra[i], residualMap, i);
+            });
+            
+            const XYZ_hybrid = spectraToXYZ(hybridSpectra);
+            const dE_hybrid = calculateDeltaE2000(XYZ_hybrid, XYZ_meas);
+            const safeDE_hybrid = dE_hybrid.map(val => isNaN(val) ? 999 : val);
+            const hybridStats = computeStats(safeDE_hybrid);
+
+            const allPatches = data.names.map((name, i) => ({
+                id: name,
+                cmyk: data.cmyk[i],
+                dE: safeDE[i],
+                hybridDE: safeDE_hybrid[i],
+                isOutlier: Math.abs(safeDE[i] - stats.mean) > 3 * stats.stdDev,
+                spikeMagnitude: modelSpikesAll.find(s => s.id === name)?.spikeMagnitude || 0,
+                hybridSpec: hybridSpectra[i],
+                deltaDE: safeDE_hybrid[i] - safeDE[i] // Positive means worsening
+            }));
+
+            const worstHybridPatches = [...allPatches]
+                .sort((a, b) => b.hybridDE - a.hybridDE)
+                .slice(0, 10);
+
+            const degradationPatches = [...allPatches]
+                .filter(p => p.deltaDE > 0.1) // Only focus on significant degradation
+                .sort((a, b) => b.deltaDE - a.deltaDE)
+                .slice(0, 10);
+
+            return { 
+                targetNFactors, stats, categoryStats, hybridStats, tviModel, 
+                patchCount: data.cmyk.length, worstPatches, modelSpikes, allPatches, 
+                worstHybridPatches, degradationPatches,
+                synthesized: ctx.synthesized, originalPrimaries: ctx.originalPrimaries 
+            };
+        }
+
+        function evaluateModel(text, targetNFactors = [3.0, 3.0, 3.0, 3.0]) {
+            const ctx = prepareCGATSContext(text);
+            return evaluateCompiledModel(ctx, targetNFactors);
+        }
+
+        function downloadCleanedCGATS(file, resultData) {
+            if (!file || !resultData) return;
+            file.text().then(text => {
+                const cg = readCGATS(text);
+                const lines = text.split(/\r?\n/);
+                const newLines = [...lines];
+                
+                const nameIdx = cg.fields.indexOf("SAMPLE_NAME");
+
+                for (let i = cg.dataStartIndex; i < cg.dataEndIndex; i++) {
+                    const row = lines[i].trim().split(/\s+/);
+                    const name = row[nameIdx];
+                    const patch = resultData.allPatches.find(p => p.id === name);
+                    
+                    if (patch && patch.isOutlier) {
+                        // Interpolate hybridSpec (WL_TARGET) back to original wavelengths
+                        const cleanSpec = interp1(WL_TARGET, patch.hybridSpec, cg.wl);
+                        cg.specIdx.forEach((idx, j) => {
+                            row[idx] = cleanSpec[j].toFixed(6);
+                        });
+                        newLines[i] = row.join('\t');
+                    }
+                }
+                
+                const blob = new Blob([newLines.join('\n')], { type: 'text/plain' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = "Cleaned_3Sigma_" + file.name;
+                a.click();
+                URL.revokeObjectURL(url);
+            });
+        }
+
+        function downloadSpikeReport(file, resultData) {
+            if (!resultData) return;
+            let csv = "Patch ID,C,M,Y,K,DeltaE_Orig,DeltaE_Hybrid,SpikeMagnitude,IsOutlier_3Sigma\n";
+            resultData.allPatches.forEach(p => {
+                csv += `"${p.id}",${p.cmyk.join(',')},${p.dE.toFixed(4)},${p.hybridDE.toFixed(4)},${p.spikeMagnitude.toFixed(4)},${p.isOutlier}\n`;
+            });
+            
+            const blob = new Blob([csv], { type: 'text/csv' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = "Spike_Analysis_" + (file ? file.name.replace(/\.[^/.]+$/, "") : "Report") + ".csv";
+            a.click();
+            URL.revokeObjectURL(url);
+        }
+
+        function autoTuneN(text) {
+            const ctx = prepareCGATSContext(text);
+
+            let bestNFactors = [3.0, 3.0, 3.0, 3.0];
+            let bestStats = null; // Stores the full result object from evaluateCompiledModel
+            let lowestMetric = Infinity;
+            const history = [];
+
+            // Coordinate Descent Optimizer
+            const optimizeChannel = (channelIdx, start, end, step, currentFactors) => {
+                let localBestN = currentFactors[channelIdx];
+                let localLowestMetric = Infinity;
+                let localBestStats = null; // Stores the stats object from evaluateCompiledModel
+
+                for (let n = start; n <= end + 1e-4; n += step) {
+                    n = Math.round(n * 100) / 100;
+                    try {
+                        const testFactors = [...currentFactors];
+                        testFactors[channelIdx] = n;
+                        const res = evaluateCompiledModel(ctx, testFactors);
+                        // Use a combined metric for tuning (mean + 10% of max)
+                        const metric = res.stats.mean + (res.stats.max * 0.1);
+
+                        history.push({ nFactors: [...testFactors], mean: res.stats.mean, max: res.stats.max });
+
+                        if (metric < localLowestMetric) {
+                            localLowestMetric = metric;
+                            localBestN = n;
+                            localBestStats = res; // Store the full result for this local best
+                        }
+                    } catch (e) {
+                        // ignore failures during sweep
+                        // console.warn(`Tuning failed for nFactors=[${testFactors.join(',')}]:`, e);
+                    }
+                }
+                return { bestN: localBestN, lowestMetric: localLowestMetric, bestStats: localBestStats };
+            };
+
+            // 1 Passes of Coordinate Descent (Coarse)
+            for (let pass = 0; pass < 1; pass++) {
+                for (let ch = 0; ch < 4; ch++) {
+                    const res = optimizeChannel(ch, 1.0, 5.0, 0.5, bestNFactors);
+                    bestNFactors[ch] = res.bestN;
+                    if (res.lowestMetric < lowestMetric) {
+                        lowestMetric = res.lowestMetric;
+                        bestStats = res.bestStats;
+                    }
+                }
+            }
+            // Fine-tune pass
+            for (let pass = 0; pass < 1; pass++) {
+                for (let ch = 0; ch < 4; ch++) {
+                    const base = bestNFactors[ch];
+                    const res = optimizeChannel(ch, Math.max(1.0, base - 0.4), Math.min(6.0, base + 0.4), 0.1, bestNFactors);
+                    bestNFactors[ch] = res.bestN;
+                    if (res.lowestMetric < lowestMetric) {
+                        lowestMetric = res.lowestMetric;
+                        bestStats = res.bestStats;
+                    }
+                }
+            }
+
+            if (!bestStats) {
+                throw new Error("Target dataset is too unstable to evaluate any n factor.");
+            }
+
+            return { bestNFactors: bestNFactors, bestStats: bestStats, history: history };
+        }
+
+        // --- REACT APP COMPONENT ---
+        function App() {
+            const [file, setFile] = useState(null);
+            const [loading, setLoading] = useState(false);
+            const [error, setError] = useState(null);
+            const [resultData, setResultData] = useState(null);
+            const [nFactors, setNFactors] = useState([3.0, 3.0, 3.0, 3.0]);
+            const [isTuning, setIsTuning] = useState(false);
+            const fileRef = useRef(null);
+
+            const handleEvaluate = async (manualN = null) => {
+                if (!file) return;
+                setLoading(true);
+                setError(null);
+
+                try {
+                    const text = await file.text();
+                    setTimeout(() => {
+                        try {
+                            const evalN = manualN !== null ? manualN : nFactors;
+                            const res = evaluateModel(text, evalN);
+                            setResultData(res);
+                            if (manualN !== null) setNFactors(manualN);
+                        } catch (err) {
+                            setError(err.message || "An error occurred during evaluation.");
+                        } finally {
+                            setLoading(false);
+                        }
+                    }, 50);
+                } catch (err) {
+                    setError("Failed to read file.");
+                    setLoading(false);
+                }
+            };
+
+            const handleAutoTune = async () => {
+                if (!file) return;
+                setIsTuning(true);
+                setError(null);
+
+                try {
+                    const text = await file.text();
+                    setTimeout(() => {
+                        try {
+                            const { bestNFactors: bestNF, bestStats } = autoTuneN(text);
+                            setResultData(bestStats);
+                            setNFactors(bestNF);
+                        } catch (err) {
+                            setError(err.message || "An error occurred during tuning.");
+                        } finally {
+                            setIsTuning(false);
+                        }
+                    }, 50);
+                } catch (err) {
+                    setError("Failed to read file.");
+                    setIsTuning(false);
+                }
+            };
+
+            const FileCard = ({ title, file, onFile, inputRef }) => (
+                <div
+                    className={`border-2 border-dashed rounded-xl p-8 text-center transition-all duration-200 cursor-pointer max-w-lg mx-auto w-full
+                        ${file ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-900/20 shadow-md' : 'border-gray-300 hover:border-indigo-400 dark:border-gray-700 bg-white dark:bg-gray-900 shadow-sm'}`}
+                    onClick={() => inputRef.current?.click()}
+                >
+                    <input type="file" ref={inputRef} className="hidden" accept=".txt,.cgats,.csv" onChange={e => {
+                        if (e.target.files) {
+                            onFile(e.target.files[0]);
+                            setResultData(null);
+                        }
+                    }} />
+                    {file ? (
+                        <div className="flex flex-col items-center text-indigo-700 dark:text-indigo-400">
+                            <CheckCircle className="w-10 h-10 mb-3" />
+                            <span className="font-semibold text-lg">{file.name}</span>
+                            <span className="text-sm opacity-75 mt-1">{(file.size / 1024).toFixed(1)} KB</span>
+                        </div>
+                    ) : (
+                        <div className="flex flex-col items-center text-gray-500 dark:text-gray-400">
+                            <UploadCloud className="w-10 h-10 mb-3 opacity-80" />
+                            <span className="font-semibold text-lg text-gray-700 dark:text-gray-300">Upload {title}</span>
+                            <span className="text-sm mt-1">Click or drag & drop CGATS data file</span>
+                        </div>
+                    )}
+                </div>
+            );
+
+            return (
+                <div className="min-h-screen p-6 md:p-12 font-sans transition-colors">
+                    <div className="max-w-5xl mx-auto space-y-10">
+
+                        {/* Header */}
+                        <div className="text-center space-y-4">
+                            <div className="inline-flex items-center justify-center p-4 bg-indigo-100 dark:bg-indigo-900/40 text-indigo-600 dark:text-indigo-400 rounded-2xl mb-2 shadow-sm">
+                                <FileText className="w-10 h-10" />
+                            </div>
+                            <h1 className="text-4xl md:text-5xl font-extrabold tracking-tight text-gray-900 dark:text-white">SmartMeasure Evaluator</h1>
+                            <p className="text-gray-600 dark:text-gray-400 max-w-2xl mx-auto text-lg">
+                                Build a Spectral Yule-Neugebauer prediction model from CGATS data and evaluate theoretical predictions against actual measurements.
+                            </p>
+                        </div>
+
+                        {/* Workspace Grid */}
+                        <div className="flex justify-center">
+                            <FileCard title="CGATS Dataset" file={file} onFile={setFile} inputRef={fileRef} />
+                        </div>
+
+                        {error && (
+                            <div className="p-4 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-xl flex items-center text-red-700 dark:text-red-400 shadow-sm animate-pulse">
+                                <AlertTriangle className="w-6 h-6 mr-3 flex-shrink-0" />
+                                <p className="font-medium">{error}</p>
+                            </div>
+                        )}
+
+                        <div className="flex justify-center gap-4">
+                            <div className="flex flex-col bg-white dark:bg-gray-800 rounded-xl px-4 py-2 border border-gray-200 dark:border-gray-700 shadow-sm">
+                                <span className="text-gray-500 dark:text-gray-400 text-xs font-semibold uppercase tracking-wider mb-1">Ink-Dependent n-Factors</span>
+                                <div className="flex gap-2">
+                                    {['C', 'M', 'Y', 'K'].map((ch, idx) => (
+                                        <div key={ch} className="flex items-center">
+                                            <span className="text-gray-400 text-xs font-bold mr-1">{ch}:</span>
+                                            <input
+                                                type="number"
+                                                step="0.1"
+                                                value={nFactors[idx]}
+                                                onChange={e => {
+                                                    const newFactors = [...nFactors];
+                                                    newFactors[idx] = parseFloat(e.target.value);
+                                                    setNFactors(newFactors);
+                                                }}
+                                                className="w-14 bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded text-sm font-bold focus:ring-1 focus:ring-indigo-500 text-indigo-600 dark:text-indigo-400 p-1 text-center"
+                                            />
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                            <button
+                                onClick={() => handleEvaluate(nFactors)}
+                                disabled={!file || loading || isTuning}
+                                className={`flex items-center px-8 py-3 rounded-xl font-bold text-lg text-white shadow-lg transition-all transform 
+                                    ${!file
+                                        ? 'bg-gray-300 dark:bg-gray-800 cursor-not-allowed shadow-none'
+                                        : 'bg-indigo-600 hover:bg-indigo-700 hover:shadow-indigo-500/25 active:scale-95'
+                                    }`}
+                            >
+                                {loading && !isTuning ? <Loader2 className="w-6 h-6 mr-3 animate-spin" /> : null}
+                                Evaluate Model
+                            </button>
+                            <button
+                                onClick={handleAutoTune}
+                                disabled={!file || loading || isTuning}
+                                className={`flex items-center px-8 py-3 rounded-xl font-bold text-lg text-indigo-700 bg-indigo-100 hover:bg-indigo-200 dark:bg-indigo-900/40 dark:text-indigo-300 dark:hover:bg-indigo-800/60 shadow-lg transition-all transform 
+                                    ${!file ? 'opacity-50 cursor-not-allowed shadow-none' : 'active:scale-95'}`}
+                            >
+                                {isTuning ? <Loader2 className="w-6 h-6 mr-3 animate-spin" /> : null}
+                                Auto-Tune YN `n`
+                            </button>
+                        </div>
+
+                        {/* Tuning History */}
+                        {resultData && resultData.history && resultData.history.length > 0 && (
+                            <details className="mt-4 max-w-lg mx-auto bg-white dark:bg-gray-800/80 rounded-xl border border-gray-200 dark:border-gray-700 overflow-hidden shadow-sm">
+                                <summary className="px-5 py-3 font-semibold text-gray-700 dark:text-gray-300 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700/50">
+                                    Show Auto-Tuning Trace
+                                </summary>
+                                <div className="p-4 border-t border-gray-200 dark:border-gray-700 max-h-64 overflow-y-auto space-y-1 font-mono text-sm text-gray-600 dark:text-gray-400">
+                                    {resultData.history.map((h, i) => (
+                                        <div key={i} className={`flex justify-between px-2 py-1 rounded ${h.nFactors.join() === resultData.targetNFactors.join() ? 'bg-indigo-100 dark:bg-indigo-900/60 text-indigo-900 dark:text-indigo-100 font-bold' : ''}`}>
+                                            <span>n=[{h.nFactors.map(n => n.toFixed(1)).join(',')}]</span>
+                                            <span>Mean: {h.mean.toFixed(3)}</span>
+                                            <span>Max: {h.max.toFixed(3)}</span>
+                                        </div>
+                                    ))}
+                                </div>
+                            </details>
+                        )}
+
+                        {/* Results Panel */}
+                        {resultData && (
+                            <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-2xl p-8 shadow-xl transition-all">
+                                <div className="border-b border-gray-100 dark:border-gray-800 pb-6 mb-6">
+                                    <h3 className="text-2xl font-bold text-gray-900 dark:text-white">Validation Results</h3>
+                                    <p className="text-gray-500 dark:text-gray-400 text-sm mt-1 font-medium">
+                                        Model trained with Yule-Neugebauer <strong>n = [{resultData.targetNFactors.map(n => n.toFixed(2)).join(', ')}]</strong> on {resultData.patchCount} patches.
+                                    </p>
+
+                                    <div className="mt-4 flex flex-col gap-2 text-xs font-mono">
+                                        <div className="flex flex-wrap gap-1 items-center">
+                                            <span className="text-gray-500 font-sans font-semibold mr-1">Measured Primaries:</span>
+                                            {resultData.originalPrimaries.map(p => <span key={p} className="px-2 py-0.5 bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300 rounded border border-green-200 dark:border-green-800">{p}</span>)}
+                                        </div>
+                                        {resultData.synthesized.length > 0 && (
+                                            <div className="flex flex-wrap gap-1 items-center">
+                                                <span className="text-gray-500 font-sans font-semibold mr-1">Synthesized Primaries:</span>
+                                                {resultData.synthesized.map(p => <span key={p} className="px-2 py-0.5 bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-300 rounded border border-yellow-200 dark:border-yellow-800">{p}</span>)}
+                                            </div>
+                                        )}
+                                    </div>
+
+                                    <div className="flex flex-wrap gap-3 mt-6 pt-6 border-t border-gray-100 dark:border-gray-800">
+                                        <button
+                                            onClick={() => downloadCleanedCGATS(file, resultData)}
+                                            className="flex items-center px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold rounded-lg shadow-sm transition-colors active:scale-95"
+                                        >
+                                            <Download className="w-4 h-4 mr-2" />
+                                            Download Cleaned Dataset (3σ Replacement)
+                                        </button>
+                                        <button
+                                            onClick={() => downloadSpikeReport(file, resultData)}
+                                            className="flex items-center px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold rounded-lg shadow-sm transition-colors active:scale-95"
+                                        >
+                                            <FileText className="w-4 h-4 mr-2" />
+                                            Download Spike Analysis Report (CSV)
+                                        </button>
+                                    </div>
+                                </div>
+
+                                {/* Accuracy Stats */}
+                                <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 mb-8">
+                                    {/* All Patches */}
+                                    <div>
+                                        <h4 className="text-sm font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400 mb-3">All Patches (ΔE₀₀)</h4>
+                                        <div className="grid grid-cols-2 gap-3">
+                                            {[
+                                                { label: 'Mean', value: resultData.stats.mean.toFixed(3) },
+                                                { label: 'Median', value: resultData.stats.median.toFixed(3) },
+                                                { label: '95th %', value: resultData.stats.p95.toFixed(3) },
+                                                { label: 'Max', value: resultData.stats.max.toFixed(3), highlight: true },
+                                            ].map((stat, i) => (
+                                                <div key={i} className="p-4 bg-gray-50 dark:bg-gray-800/50 rounded-xl text-center border border-gray-100 dark:border-gray-800">
+                                                    <p className="text-gray-500 dark:text-gray-400 text-[10px] font-bold mb-1 uppercase tracking-wider">{stat.label}</p>
+                                                    <p className={`text-2xl font-black ${stat.highlight ? 'text-indigo-600 dark:text-indigo-400' : 'text-gray-900 dark:text-white'}`}>
+                                                        {stat.value}
+                                                    </p>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </div>
+
+                                    {/* Without Outliers */}
+                                    <div>
+                                        <h4 className="text-sm font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400 mb-3">
+                                            Cleaned (Filtered &gt; 3σ) <span className="normal-case text-xs font-normal ml-2">({resultData.patchCount - resultData.stats.filteredCount} outliers removed)</span>
+                                        </h4>
+                                        <div className="grid grid-cols-2 gap-3">
+                                            {[
+                                                { label: 'Mean', value: resultData.stats.filtered.mean.toFixed(3), highlight: true },
+                                                { label: 'Median', value: resultData.stats.filtered.median.toFixed(3) },
+                                                { label: '95th %', value: resultData.stats.filtered.p95.toFixed(3) },
+                                                { label: 'Max', value: resultData.stats.filtered.max.toFixed(3) },
+                                            ].map((stat, i) => (
+                                                <div key={i} className="p-4 bg-emerald-50 dark:bg-emerald-900/10 rounded-xl text-center border border-emerald-100 dark:border-emerald-900/30">
+                                                    <p className="text-emerald-700 dark:text-emerald-500 text-[10px] font-bold mb-1 uppercase tracking-wider">{stat.label}</p>
+                                                    <p className={`text-2xl font-black ${stat.highlight ? 'text-emerald-600 dark:text-emerald-400' : 'text-emerald-900 dark:text-emerald-100'}`}>
+                                                        {stat.value}
+                                                    </p>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </div>
+
+                                    {/* Hybrid Model (YN + Residuals) */}
+                                    <div className="lg:col-span-2">
+                                        <h4 className="flex items-center text-sm font-semibold uppercase tracking-wide text-indigo-500 dark:text-indigo-400 mb-3">
+                                            Hybrid Model (YN + Residual Correction)
+                                            <span className="ml-2 px-2 py-0.5 bg-indigo-100 text-indigo-800 dark:bg-indigo-900/30 dark:text-indigo-300 text-[10px] rounded border border-indigo-200 dark:border-indigo-800">Variant 1: LOOCV interp</span>
+                                        </h4>
+                                        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                                            {[
+                                                { label: 'Mean', value: resultData.hybridStats.mean.toFixed(3), highlight: true },
+                                                { label: 'Median', value: resultData.hybridStats.median.toFixed(3) },
+                                                { label: '95th %', value: resultData.hybridStats.p95.toFixed(3) },
+                                                { label: 'Max', value: resultData.hybridStats.max.toFixed(3) },
+                                            ].map((stat, i) => (
+                                                <div key={i} className="p-4 bg-indigo-50 dark:bg-indigo-900/10 rounded-xl text-center border border-indigo-100 dark:border-indigo-900/30">
+                                                    <p className="text-indigo-700 dark:text-indigo-500 text-[10px] font-bold mb-1 uppercase tracking-wider">{stat.label}</p>
+                                                    <p className={`text-2xl font-black ${stat.highlight ? 'text-indigo-600 dark:text-indigo-400' : 'text-indigo-900 dark:text-indigo-100'}`}>
+                                                        {stat.value}
+                                                    </p>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </div>
+
+                                    {/* Hybrid Diagnostics */}
+                                    <div className="lg:col-span-2 space-y-6">
+                                        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                                            {/* Worst Hybrid Table */}
+                                            <div className="bg-red-50/30 dark:bg-red-900/10 border border-red-100 dark:border-red-900/30 rounded-xl overflow-hidden shadow-sm">
+                                                <div className="bg-red-100/50 dark:bg-red-900/30 px-4 py-3 border-b border-red-200 dark:border-red-900/50 flex items-center">
+                                                    <AlertTriangle className="w-4 h-4 mr-2 text-red-600 dark:text-red-400" />
+                                                    <h5 className="text-xs font-bold uppercase tracking-wider text-red-800 dark:text-red-300">Worst Hybrid Predictions</h5>
+                                                </div>
+                                                <div className="overflow-x-auto">
+                                                    <table className="w-full text-left text-xs">
+                                                        <thead>
+                                                            <tr className="bg-white/50 dark:bg-gray-900/50 text-gray-500 uppercase">
+                                                                <th className="px-4 py-2 font-black">Patch ID</th>
+                                                                <th className="px-4 py-2 font-black">CMYK</th>
+                                                                <th className="px-4 py-2 font-black text-right">Hybrid ΔE</th>
+                                                            </tr>
+                                                        </thead>
+                                                        <tbody className="divide-y divide-red-100 dark:divide-red-900/20">
+                                                            {resultData.worstHybridPatches.map((p, i) => (
+                                                                <tr key={i} className="hover:bg-red-100/20 dark:hover:bg-red-900/20">
+                                                                    <td className="px-4 py-2 font-mono">{p.id}</td>
+                                                                    <td className="px-4 py-2 text-[10px] text-red-700 dark:text-red-400">{p.cmyk.join(', ')}</td>
+                                                                    <td className="px-4 py-2 text-right font-black text-red-600 dark:text-red-400">{p.hybridDE.toFixed(3)}</td>
+                                                                </tr>
+                                                            ))}
+                                                        </tbody>
+                                                    </table>
+                                                </div>
+                                            </div>
+
+                                            {/* Degradation Table */}
+                                            <div className="bg-orange-50/30 dark:bg-orange-900/10 border border-orange-100 dark:border-orange-900/30 rounded-xl overflow-hidden shadow-sm">
+                                                <div className="bg-orange-100/50 dark:bg-orange-900/30 px-4 py-3 border-b border-orange-200 dark:border-orange-900/50 flex items-center">
+                                                    <TrendingUp className="w-4 h-4 mr-2 text-orange-600 dark:text-orange-400 transform rotate-180" />
+                                                    <h5 className="text-xs font-bold uppercase tracking-wider text-orange-800 dark:text-orange-300">Model Degradation (Hybrid &gt; Standard)</h5>
+                                                </div>
+                                                <div className="overflow-x-auto">
+                                                    <table className="w-full text-left text-xs">
+                                                        <thead>
+                                                            <tr className="bg-white/50 dark:bg-gray-900/50 text-gray-500 uppercase">
+                                                                <th className="px-4 py-2 font-black">Patch ID</th>
+                                                                <th className="px-4 py-2 font-black text-right">Standard</th>
+                                                                <th className="px-4 py-2 font-black text-right">Hybrid</th>
+                                                                <th className="px-4 py-2 font-black text-right">Increase</th>
+                                                            </tr>
+                                                        </thead>
+                                                        <tbody className="divide-y divide-orange-100 dark:divide-orange-900/20">
+                                                            {resultData.degradationPatches.map((p, i) => (
+                                                                <tr key={i} className="hover:bg-orange-100/20 dark:hover:bg-orange-900/20">
+                                                                    <td className="px-4 py-2 font-mono">{p.id}</td>
+                                                                    <td className="px-4 py-2 text-right">{p.dE.toFixed(2)}</td>
+                                                                    <td className="px-4 py-2 text-right font-bold">{p.hybridDE.toFixed(2)}</td>
+                                                                    <td className="px-4 py-2 text-right font-black text-orange-600 dark:text-orange-400">+{p.deltaDE.toFixed(2)}</td>
+                                                                </tr>
+                                                            ))}
+                                                            {resultData.degradationPatches.length === 0 && (
+                                                                <tr>
+                                                                    <td colSpan="4" className="px-4 py-8 text-center text-gray-400 italic">No significant degradation detected.</td>
+                                                                </tr>
+                                                            )}
+                                                        </tbody>
+                                                    </table>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    {/* Category Breakdown: Ramps vs Overprints */}
+                                    {resultData.categoryStats && (
+                                        <div className="mb-8">
+                                            <h4 className="text-sm font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400 mb-3">ΔE₀₀ by Patch Category</h4>
+                                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                                {[{ key: 'ramps', label: 'Single-ink Ramps', count: resultData.categoryStats.rampCount, color: 'gray' },
+                                                { key: 'overprints', label: 'Overprints (multi-ink)', count: resultData.categoryStats.overprintCount, color: 'amber' }
+                                                ].map(({ key, label, count, color }) => {
+                                                    const data = resultData.categoryStats[key];
+                                                    if (!data) return (
+                                                        <div key={key} className="p-5 bg-gray-50 dark:bg-gray-800/50 rounded-xl border border-gray-100 dark:border-gray-800 text-center">
+                                                            <p className="text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">{label}</p>
+                                                            <p className="text-sm text-gray-400 mt-2">No patches</p>
+                                                        </div>
+                                                    );
+                                                    return (
+                                                        <div key={key} className="p-5 bg-gray-50 dark:bg-gray-800/50 rounded-xl border border-gray-100 dark:border-gray-800">
+                                                            <p className="text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400 mb-1">{label}</p>
+                                                            <p className="text-xs text-gray-400 dark:text-gray-500 mb-2">{count} patches</p>
+                                                            <div className="grid grid-cols-4 gap-2">
+                                                                {[
+                                                                    { l: 'Mean', v: data.mean },
+                                                                    { l: 'Median', v: data.median },
+                                                                    { l: 'P95', v: data.p95 },
+                                                                    { l: 'Max', v: data.max },
+                                                                ].map((s, i) => (
+                                                                    <div key={i} className="text-center">
+                                                                        <p className="text-[10px] text-gray-400 uppercase font-bold">{s.l}</p>
+                                                                        <p className="text-lg font-black text-gray-900 dark:text-white">{s.v.toFixed(2)}</p>
+                                                                    </div>
+                                                                ))}
+                                                            </div>
+                                                        </div>
+                                                    );
+                                                })}
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+
+                                {/* Histogram */}
+                                <div className="mb-10">
+                                    <h4 className="text-sm font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400 mb-4">Error Distribution (ΔE₀₀ Histogram)</h4>
+                                    <div className="bg-gray-50 dark:bg-gray-800/30 p-6 rounded-2xl border border-gray-100 dark:border-gray-800">
+                                        <div className="flex items-end h-40 gap-1">
+                                            {resultData.stats.histogram.bins.map((count, i) => {
+                                                const heightPct = count === 0 ? 0 : Math.max(2, (count / resultData.stats.histogram.maxBin) * 100);
+                                                const rangeStart = (i * resultData.stats.histogram.binSize).toFixed(1);
+                                                return (
+                                                    <div key={i} className="flex-1 h-full flex flex-col justify-end group relative">
+                                                        <div
+                                                            className="w-full bg-indigo-400 dark:bg-indigo-600 rounded-t-sm transition-all hover:bg-indigo-500 dark:hover:bg-indigo-500"
+                                                            style={{ height: `${heightPct}%` }}
+                                                        ></div>
+                                                        <div className="opacity-0 group-hover:opacity-100 absolute bottom-full left-1/2 -translate-x-1/2 mb-2 bg-gray-900 text-white text-xs px-2 py-1 rounded pointer-events-none transition-opacity z-10 whitespace-nowrap">
+                                                            ΔE {rangeStart}: {count} patches
+                                                        </div>
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+                                        <div className="flex justify-between text-xs text-gray-500 dark:text-gray-400 mt-2 font-mono border-t border-gray-200 dark:border-gray-700 pt-2">
+                                            <span>0</span>
+                                            <span>{resultData.stats.histogram.bins.length * resultData.stats.histogram.binSize / 2}</span>
+                                            <span>{resultData.stats.histogram.bins.length * resultData.stats.histogram.binSize}</span>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                {/* Worst Patches List */}
+                                <div className="mb-8">
+                                    <h4 className="text-sm font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400 mb-3">Top 10 Worst Predictions (Outlier Candidates)</h4>
+                                    <div className="overflow-x-auto rounded-xl border border-gray-200 dark:border-gray-800 shadow-sm">
+                                        <table className="min-w-full divide-y divide-gray-200 dark:divide-gray-800">
+                                            <thead className="bg-gray-50 dark:bg-gray-800/50">
+                                                <tr>
+                                                    <th className="px-6 py-3 text-left text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">Patch ID</th>
+                                                    <th className="px-6 py-3 text-left text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">CMYK %</th>
+                                                    <th className="px-6 py-3 text-left text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">Error (ΔE₀₀)</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody className="bg-white dark:bg-gray-900 divide-y divide-gray-200 dark:divide-gray-800">
+                                                {resultData.worstPatches.map((p, i) => (
+                                                    <tr key={i} className="hover:bg-gray-50 dark:hover:bg-gray-800/30 transition-colors">
+                                                        <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900 dark:text-white">{p.id}</td>
+                                                        <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400 font-mono">
+                                                            C:{p.cmyk[0].toFixed(0).padStart(3, ' ')} | M:{p.cmyk[1].toFixed(0).padStart(3, ' ')} | Y:{p.cmyk[2].toFixed(0).padStart(3, ' ')} | K:{p.cmyk[3].toFixed(0).padStart(3, ' ')}
+                                                        </td>
+                                                        <td className="px-6 py-4 whitespace-nowrap text-sm font-black text-red-500">{p.dE.toFixed(2)}</td>
+                                                    </tr>
+                                                ))}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </div>
+
+                                {/* Model Spikes List */}
+                                <div className="mb-8 mt-8">
+                                    <h4 className="flex items-center text-sm font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400 mb-3">
+                                        Model Spikes (Local Prediction Failures)
+                                        <span className="ml-2 px-2 py-0.5 bg-rose-100 text-rose-800 dark:bg-rose-900/30 dark:text-rose-300 text-xs rounded border border-rose-200 dark:border-rose-800 truncate">Variant 3: Hybrid ΔE</span>
+                                    </h4>
+                                    <div className="overflow-x-auto rounded-xl border border-gray-200 dark:border-gray-800 shadow-sm">
+                                        <table className="min-w-full divide-y divide-gray-200 dark:divide-gray-800">
+                                            <thead className="bg-gray-50 dark:bg-gray-800/50">
+                                                <tr>
+                                                    <th className="px-6 py-3 text-left text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">Patch ID</th>
+                                                    <th className="px-6 py-3 text-left text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">CMYK %</th>
+                                                    <th className="px-6 py-3 text-left text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">Patch Error (ΔE₀₀)</th>
+                                                    <th className="px-6 py-3 text-left text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">Neighbors Avg Error</th>
+                                                    <th className="px-6 py-3 text-left text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">Spike Magnitude</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody className="bg-white dark:bg-gray-900 divide-y divide-gray-200 dark:divide-gray-800">
+                                                {resultData.modelSpikes.map((p, i) => (
+                                                    <tr key={i} className="hover:bg-gray-50 dark:hover:bg-gray-800/30 transition-colors">
+                                                        <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900 dark:text-white">{p.id}</td>
+                                                        <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400 font-mono">
+                                                            C:{p.cmyk[0].toFixed(0).padStart(3, ' ')} | M:{p.cmyk[1].toFixed(0).padStart(3, ' ')} | Y:{p.cmyk[2].toFixed(0).padStart(3, ' ')} | K:{p.cmyk[3].toFixed(0).padStart(3, ' ')}
+                                                        </td>
+                                                        <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400 font-mono">
+                                                            {p.patchDE.toFixed(2)}
+                                                        </td>
+                                                        <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400 font-mono">
+                                                            {p.neighborAvgDE.toFixed(2)}
+                                                        </td>
+                                                        <td className="px-6 py-4 whitespace-nowrap text-sm font-black text-rose-500">+{p.spikeMagnitude.toFixed(2)}</td>
+                                                    </tr>
+                                                ))}
+                                                {resultData.modelSpikes.length === 0 && (
+                                                    <tr>
+                                                        <td colSpan="5" className="px-6 py-8 text-center text-sm text-gray-500 dark:text-gray-400">
+                                                            No significant residual spikes found in the dataset.
+                                                        </td>
+                                                    </tr>
+                                                )}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </div>
+
+                            </div>
+                        )}
+                    </div>
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+
+</html>
